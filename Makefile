@@ -24,10 +24,13 @@ lint: install ## Run ruff
 
 demo: install ## Build the voice-coach sample for android, ios, claude_desktop, generic_mcp (+ grok) into demo-out/
 	@for t in android_shell ios_shell claude_desktop generic_mcp grok; do \
-		$(BIN)/replin convert $(SAMPLE) $$t --out $(DEMO_OUT) || exit 1; \
+		$(BIN)/replin convert $(SAMPLE) --target $$t --out $(DEMO_OUT) || exit 1; \
 	done
 	@echo "--- offline payload build (python mode, no dependencies to download) ---"
 	$(BIN)/replin build $(SAMPLE) android_shell --project $(EXAMPLE) --out $(DEMO_OUT)/with-payload
+	@echo "--- auto mode: detect this machine, resolve the example repo, package it ---"
+	$(BIN)/replin detect
+	$(BIN)/replin convert $(EXAMPLE) --out $(DEMO_OUT)/auto
 	@echo "Demo plugins written to $(DEMO_OUT)/"
 
 clean: ## Remove build and demo output

@@ -10,6 +10,9 @@ injects a sandbox profile matching each platform's runtime limits.
 
 ## Architecture
 
+In auto mode a *Detect* and *Source* step runs first: Replin identifies the device, resolves and
+launches the requested repo, and then runs the pipeline below.
+
 ```
  +-----------------+   +----------------+   +-----------+   +----------+   +-----------+
  | Manifest Parser |-->| Build Pipeline |-->|  Bundler  |-->|  Bridge  |-->|  Sandbox  |
@@ -23,6 +26,8 @@ injects a sandbox profile matching each platform's runtime limits.
 
 | Stage | Module | Role |
 | --- | --- | --- |
+| Detect | `replin.detect` | Finds the right targets for this machine: desktop OS, Claude Desktop, adb Android devices (model + ABI), iOS devices (devicectl / idevice_id); falls back to `generic_mcp` |
+| Source | `replin.source` | Resolves a GitHub URL, owner/repo, local path or npm/PyPI spec and discovers the launch command |
 | Manifest Parser | `replin.parser` | Builds a `ServerManifest` from JSON or a live handshake and converts tool definitions to each target's plugin schema |
 | Build Pipeline | `replin.pipeline` | Packages the server as a Python environment (vendored wheels, launcher, entry manifest) or a prebuilt binary (copy + checksum) into a zip / tar.gz |
 | Bundler | `replin.bundler` | Writes the per-target plugin package and attaches the payload |
@@ -47,14 +52,57 @@ make install            # creates .venv and installs Replin with dev extras
 make test               # pytest
 make demo               # builds the sample for every target into demo-out/
 
-.venv/bin/replin convert examples/voice-coach-mcp/sample-manifest.json android_shell --out dist
+.venv/bin/replin convert examples/voice-coach-mcp/sample-manifest.json --target android_shell --out dist
 .venv/bin/replin inspect "python3 examples/voice-coach-mcp/server.py"   # live handshake
-.venv/bin/replin convert "npx -y some-mcp-server" claude_desktop --out dist
+.venv/bin/replin convert "npx -y some-mcp-server" --target claude_desktop --out dist
 .venv/bin/replin serve --port 8787                                      # hosted builder API
 ```
 
 `source` can be a manifest `.json`, a directory containing `replin.manifest.json` (or
 `manifest.json`), or a command that starts a stdio MCP server.
+
+## Auto mode: detect the device, package the repo
+
+```bash
+replin detect                                   # what fits this machine, and why
+replin convert acme/voice-coach-mcp             # --target auto is the default
+replin convert https://github.com/acme/tool --out dist
+replin convert ./my-checkout --target android_shell --install
+replin convert npm:@acme/some-mcp-server        # published packages work too
+replin convert pypi:mcp-server-time
+```
+
+What `replin convert <source>` does with the default `--target auto`:
+
+1. **Detect** (`replin.detect`) - desktop OS (`platform.system()`); Claude Desktop (known config
+   paths on macOS, Windows and Linux); Android devices from `adb devices -l` plus
+   `adb shell getprop ro.product.cpu.abi`; iOS devices from `xcrun devicectl list devices` or
+   `idevice_id -l`. Every call has a timeout, and missing tools just mean "not detected". If nothing
+   is found it falls back to `generic_mcp`.
+2. **Resolve** (`replin.source`) - a GitHub URL or `owner/repo[@ref]` is shallow-cloned into
+   `~/.cache/replin/sources` (override with `--cache-dir` or `REPLIN_CACHE_DIR`); local paths are used as-is;
+   `npm:`/`pypi:` specs run via `npx -y`/`uvx`.
+3. **Discover the launch command** - first match wins: `mcp.json` / `.mcp.json`, `server.json` (npm, PyPI or OCI
+   package), `smithery.yaml`, `package.json` (`bin`, then `scripts.mcp/start:mcp/serve/start`, then an
+   `@modelcontextprotocol/sdk` dependency), `pyproject.toml` (`[project.scripts]` or an `mcp`/`fastmcp`
+   dependency), a `Dockerfile`, then `server.py`/`main.py`.
+4. **Handshake** - `ManifestParser.from_live` starts that command, runs initialize, notifications/initialized
+   and tools/list, and kills it.
+5. **Package + bundle** - for a checked-out repo the pipeline builds a payload automatically (use
+   `--bundle none` to skip), vendoring `requirements.txt` or the pyproject dependencies with pip tags
+   for the connected device's ABI; then the bundler writes every detected target.
+
+Notes and safety:
+
+- Setup steps such as `npm install`, `npm run build` and `docker build` are **not** run for you, because they
+  execute the repository's own scripts. If the handshake fails, the error lists them; pass
+  `--setup` to run them.
+- Starting the server for the handshake runs the repo's code. Only point Replin at code you trust.
+- `--install` (Android) adb-pushes the payload archive to `/sdcard/Download/` on every detected
+  device. It is a stub-safe convenience: with no adb or device it prints a note and carries on.
+  Unpacking and launching the payload is done by the app shell (see the generated INTEGRATION.md).
+- The hosted API accepts `"target": "auto"` (detection runs on the server host) and still refuses
+  live and GitHub sources unless started with `--allow-live`.
 
 ### Build a headless payload
 
@@ -68,7 +116,7 @@ replin build my-manifest.json ios_shell --project ./my-server --requirements-fil
 replin build my-manifest.json android_shell --mode binary --binary ./my-server-arm64 --out dist
 
 # or attach a payload while converting
-replin convert my-manifest.json android_shell --bundle python --project ./my-server
+replin convert my-manifest.json --target android_shell --bundle python --project ./my-server
 ```
 
 Payloads are `dist/<name>/payloads/<name>-<version>-<target>-payload.{zip,tar.gz}` (zip for

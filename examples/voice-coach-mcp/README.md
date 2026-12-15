@@ -24,8 +24,11 @@ make demo                          # android_shell, ios_shell, claude_desktop, g
 # live handshake against the stub
 .venv/bin/replin inspect "python3 examples/voice-coach-mcp/server.py"
 
+# let Replin detect this machine, resolve the example dir, and package it
+.venv/bin/replin convert examples/voice-coach-mcp --target auto --out demo-out/auto
+
 # one target, static manifest
-.venv/bin/replin convert examples/voice-coach-mcp/sample-manifest.json generic_mcp --out demo-out
+.venv/bin/replin convert examples/voice-coach-mcp/sample-manifest.json --target generic_mcp --out demo-out
 
 # one target with a runnable payload (vendors server.py; no network needed)
 .venv/bin/replin build examples/voice-coach-mcp/sample-manifest.json ios_shell \

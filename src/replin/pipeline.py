@@ -31,6 +31,7 @@ from typing import Any
 
 from . import __version__
 from .models import ServerManifest
+from .source import read_pyproject
 from .targets import normalize_target
 
 Runner = Callable[[list[str]], None]
@@ -155,6 +156,9 @@ class Pipeline:
         python_version: str | None = None,
         download_only: bool = False,
         archive_format: str | None = None,
+        entry_command: str | None = None,
+        entry_args: Sequence[str] | None = None,
+        platform: str | None = None,
     ) -> PayloadResult:
         """Build a payload archive under '<out>/<name>/payloads/'."""
         target = normalize_target(target)
@@ -179,6 +183,9 @@ class Pipeline:
                     requirements_file,
                     python_version,
                     download_only,
+                    entry_command,
+                    entry_args,
+                    platform,
                 )
             elif mode == "binary":
                 entry = self._binary_payload(manifest, root, binary)
@@ -212,6 +219,9 @@ class Pipeline:
         requirements_file: str | Path | None,
         python_version: str | None,
         download_only: bool,
+        entry_command: str | None = None,
+        entry_args: Sequence[str] | None = None,
+        platform_tag: str | None = None,
     ) -> dict[str, Any]:
         site = root / "site-packages"
         site.mkdir()
@@ -224,10 +234,14 @@ class Pipeline:
             shutil.copytree(src, root / "app", ignore=COPY_IGNORE)
             cwd = "app"
             python_path.append("app")
+            if (src / "src").is_dir():
+                python_path.append("app/src")
             if not requirements and requirements_file is None:
                 auto = src / "requirements.txt"
                 if auto.is_file():
                     requirements_file = auto
+                else:
+                    requirements = [str(d) for d in read_pyproject(src).get("dependencies") or []]
 
         pip_reqs: list[str] = []
         if requirements_file is not None:
@@ -236,11 +250,13 @@ class Pipeline:
                 raise PipelineError(f"Requirements file not found: {rf}")
             pip_reqs += ["-r", str(rf.resolve())]
         pip_reqs += requirements
-        has_deps = bool(pip_reqs) and any(not r.startswith("#") for r in pip_reqs)
-        if has_deps:
-            platform = list(PIP_PLATFORM_ARGS.get(target, []))
+        if pip_reqs:
+            if platform_tag:
+                platform_args = ["--platform", platform_tag, "--only-binary=:all:"]
+            else:
+                platform_args = list(PIP_PLATFORM_ARGS.get(target, []))
             if python_version:
-                platform += ["--python-version", python_version, "--implementation", "cp"]
+                platform_args += ["--python-version", python_version, "--implementation", "cp"]
             common = ["--disable-pip-version-check", "--no-input"]
             if download_only:
                 wheels = root / "wheels"
@@ -248,13 +264,13 @@ class Pipeline:
                 argv = [self.python, "-m", "pip", "download", "-d", str(wheels), *common]
             else:
                 argv = [self.python, "-m", "pip", "install", "--target", str(site), *common]
-            self.runner([*argv, *platform, *pip_reqs])
+            self.runner([*argv, *platform_args, *pip_reqs])
         else:
             (site / ".keep").write_text("no third-party dependencies\n", encoding="utf-8")
 
         entry = {
-            "command": manifest.command or "python",
-            "args": list(manifest.args),
+            "command": entry_command or manifest.command or "python",
+            "args": list(entry_args) if entry_args is not None else list(manifest.args),
             "cwd": cwd,
             "env": dict(manifest.env),
             "python_path": python_path,

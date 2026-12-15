@@ -8,6 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .source import SourceError
+
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 MAX_BODY = 1_000_000
@@ -16,7 +18,8 @@ MAX_BODY = 1_000_000
 class Handler(BaseHTTPRequestHandler):
     """Handles 'POST /convert' with JSON {source, target, out, manifest_file?}.
 
-    Responds with {"plugin_path": ..., "tools": <count>, "target": ...}.
+    Responds with {"plugin_path": ..., "tools": <count>, "target": ...}. target may be a
+    bundle target, "all", or "auto" (detect from the server host).
     Class attributes configure behaviour (see make_server):
       allow_live  - permit 'source' to be a command that is executed (dangerous; off by default)
       output_root - 'out' is resolved inside this directory
@@ -63,34 +66,47 @@ class Handler(BaseHTTPRequestHandler):
 
         # imported lazily to keep server start-up cheap
         from .bundler import Bundler
-        from .parser import ManifestError, ManifestParser
+        from .detect import detect_targets
+        from .parser import ManifestError
         from .pipeline import slugify
         from .targets import TARGETS, normalize_target
+        from .workflow import load_manifest
 
         root = self.output_root.resolve()
         out = (root / str(body.get("out") or ".")).resolve()
         if out != root and root not in out.parents:
             self._send(400, {"error": "'out' must stay inside the server output root"})
             return
+        reasons: dict[str, str] = {}
         try:
-            if target != "all":
+            if target == "auto":
+                detected = detect_targets()
+                targets: tuple[str, ...] = tuple(d.target for d in detected)
+                reasons = {d.target: d.reason for d in detected}
+            elif target == "all":
+                targets = TARGETS
+            else:
                 target = normalize_target(str(target))
+                targets = (target,)
         except ValueError as exc:
             self._send(400, {"error": str(exc)})
             return
         try:
-            manifest = ManifestParser.resolve(
+            manifest, _ = load_manifest(
                 str(source), body.get("manifest_file"), allow_live=self.allow_live
             )
             bundler = Bundler()
             extra: dict[str, Any] = {}
-            if target == "all":
-                paths = bundler.bundle_all(manifest, out, targets=TARGETS)
+            if target in ("all", "auto"):
+                paths = bundler.bundle_all(manifest, out, targets=targets)
                 plugin_path = str(out / slugify(manifest.name))
                 extra["paths"] = {k: str(v) for k, v in paths.items()}
+                extra["targets"] = list(targets)
+                if reasons:
+                    extra["reasons"] = reasons
             else:
                 plugin_path = str(bundler.bundle(manifest, target, out))
-        except ManifestError as exc:
+        except (ManifestError, SourceError) as exc:
             self._send(422, {"error": str(exc)})
             return
         except Exception as exc:  # pragma: no cover - defensive
