@@ -178,3 +178,7 @@ make test
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## License and EULA
+
+Source code is MIT-licensed (see [LICENSE](LICENSE)). End users of packaged or hosted builds, such as plugins installed on Android, iOS, Claude Desktop or other MCP clients, are also covered by the [EULA](EULA.md), which explains the permissions those plugins may request.
