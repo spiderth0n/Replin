@@ -1,0 +1,28 @@
+<!-- Merge into the host app's Info.plist; add the App Group to both targets' entitlements -->
+<plist version="1.0">
+<dict>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.replin.mcp</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>replin</string>
+            </array>
+        </dict>
+    </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>This plugin records audio for MCP tools.</string>
+</dict>
+</plist>
+<!-- Entitlements (.entitlements file):
+<key>com.apple.security.application-groups</key>
+<array>
+    <string>group.com.example.replin</string>
+</array>
+-->

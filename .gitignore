@@ -1,0 +1,23 @@
+# build output
+dist/
+build/
+demo-out/
+*.egg-info/
+*.egg
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
